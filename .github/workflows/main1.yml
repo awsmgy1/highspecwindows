@@ -2,13 +2,14 @@ name: test cpu ram
 
 on: 
   workflow_dispatch:
- 
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: test cpu ram neofetch
         run: |
+          set -euo pipefail
           sudo apt update -y
           sudo apt install neofetch -y
           neofetch

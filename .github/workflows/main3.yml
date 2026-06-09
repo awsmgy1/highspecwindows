@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
       inputs:
             ngrok:
+              description: 'ngrok auth token'
+              required: true
 
 jobs:
   build:
@@ -18,11 +20,23 @@ jobs:
 
       - name: Tải file Windows 11 Nexus lite
         run: |
-          echo "Dang tai file windows 1-5 phut"
-          sudo wget -O a.qcow2 "https://qiwi.lol/orzp3975-a.qcow2" > /dev/null 2>&1
-          echo "Da xong, dang copy file"
+          set -euo pipefail
+          echo "Downloading Windows 11 disk image (may take 1-5 minutes)..."
+          if ! sudo wget -O a.qcow2 "https://qiwi.lol/orzp3975-a.qcow2"; then
+            echo "ERROR: Failed to download Windows 11 disk image" >&2
+            exit 1
+          fi
+          if [ ! -s a.qcow2 ]; then
+            echo "ERROR: Downloaded disk image is empty or missing" >&2
+            exit 1
+          fi
+          echo "Copying disk image to /mnt..."
           sudo cp a.qcow2 /mnt
-          echo "Xong"
+          if [ ! -s /mnt/a.qcow2 ]; then
+            echo "ERROR: Failed to copy disk image to /mnt" >&2
+            exit 1
+          fi
+          echo "Download complete ($(du -h /mnt/a.qcow2 | cut -f1))"
 
       - name: cài đặt KVM và tải driver
         uses: ./.github/actions/setup-kvm
@@ -31,8 +45,7 @@ jobs:
 
       - name: khởi chạy VM
         run: |
-          echo "Day la ip vnc"
-          curl --silent --show-error http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p' || true
+          set -euo pipefail
           sudo cpulimit -l 50 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=driver.iso,media=cdrom  -vnc :0 -uuid e47ddb84-fb4d-46f9-b531-14bb15156336
           chmod +x .github/scripts/wait-for-process.sh
           ./.github/scripts/wait-for-process.sh qemu-system-x86_64 kvm

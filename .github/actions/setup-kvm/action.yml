@@ -38,6 +38,7 @@ runs:
       shell: bash
       if: inputs.create_disk == 'true'
       run: |
+        set -euo pipefail
         sudo qemu-img create -f qcow2 /mnt/a.qcow2 ${{ inputs.disk_size }}
         if [ "${{ inputs.create_raw_disk }}" = "true" ]; then
           sudo qemu-img create -f raw a.img ${{ inputs.raw_disk_size }}
@@ -47,12 +48,28 @@ runs:
       shell: bash
       if: inputs.iso_url != ''
       run: |
-        wget -O file.iso "${{ inputs.iso_url }}" &>/dev/null &
-        while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
+        set -euo pipefail
+        echo "Downloading OS ISO..."
+        wget -O file.iso "${{ inputs.iso_url }}" &
+        WGET_PID=$!
+        wait "$WGET_PID" || { echo "ERROR: Failed to download ISO from: ${{ inputs.iso_url }}" >&2; exit 1; }
+        if [ ! -s file.iso ]; then
+          echo "ERROR: Downloaded ISO file is empty or missing" >&2
+          exit 1
+        fi
+        echo "ISO download complete ($(du -h file.iso | cut -f1))"
 
     - name: Download VirtIO drivers
       shell: bash
       run: |
+        set -euo pipefail
         VIRTIO_VERSION="${{ inputs.virtio_driver_version }}"
-        wget -O driver.iso "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-${VIRTIO_VERSION}-1/virtio-win-${VIRTIO_VERSION}.iso" &>/dev/null &
-        while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
+        echo "Downloading VirtIO drivers (version ${VIRTIO_VERSION})..."
+        wget -O driver.iso "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-${VIRTIO_VERSION}-1/virtio-win-${VIRTIO_VERSION}.iso" &
+        WGET_PID=$!
+        wait "$WGET_PID" || { echo "ERROR: Failed to download VirtIO driver ISO" >&2; exit 1; }
+        if [ ! -s driver.iso ]; then
+          echo "ERROR: Downloaded VirtIO driver ISO is empty or missing" >&2
+          exit 1
+        fi
+        echo "VirtIO driver download complete ($(du -h driver.iso | cut -f1))"

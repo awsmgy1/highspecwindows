@@ -20,12 +20,14 @@ runs:
     - name: Install system dependencies
       shell: bash
       run: |
+        set -euo pipefail
         sudo apt update -y
         sudo apt install curl wget qemu-kvm cpulimit -y
 
     - name: Download and configure ngrok
       shell: bash
       run: |
+        set -euo pipefail
         wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
         tar -xf ngrok-v3-stable-linux-amd64.tgz
         chmod +x ngrok
@@ -34,4 +36,28 @@ runs:
     - name: Start ngrok tunnel
       shell: bash
       run: |
-        nohup ./ngrok tcp --region ${{ inputs.region }} ${{ inputs.port }} &>/dev/null &
+        set -euo pipefail
+        nohup ./ngrok tcp --region ${{ inputs.region }} ${{ inputs.port }} &>ngrok.log &
+        NGROK_PID=$!
+        echo "ngrok started with PID $NGROK_PID"
+        sleep 3
+        if ! kill -0 "$NGROK_PID" 2>/dev/null; then
+          echo "ERROR: ngrok failed to start. Log output:" >&2
+          cat ngrok.log >&2
+          exit 1
+        fi
+        # Verify tunnel is accessible
+        RETRIES=10
+        TUNNEL_URL=""
+        while [ $RETRIES -gt 0 ]; do
+          TUNNEL_URL=$(curl --silent --fail http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p') && break
+          RETRIES=$((RETRIES - 1))
+          echo "Waiting for ngrok tunnel... ($RETRIES retries left)"
+          sleep 2
+        done
+        if [ -z "$TUNNEL_URL" ]; then
+          echo "ERROR: Failed to retrieve ngrok tunnel URL after retries" >&2
+          cat ngrok.log >&2
+          exit 1
+        fi
+        echo "VNC tunnel available at: $TUNNEL_URL"
