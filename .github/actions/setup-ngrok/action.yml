@@ -1,0 +1,37 @@
+name: 'Setup Ngrok Tunnel'
+description: 'Installs dependencies, downloads ngrok, and starts a TCP tunnel on port 5900'
+
+inputs:
+  auth_token:
+    description: 'Ngrok authentication token'
+    required: true
+  region:
+    description: 'Ngrok region'
+    required: false
+    default: 'ap'
+  port:
+    description: 'Port to expose via tunnel'
+    required: false
+    default: '5900'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install system dependencies
+      shell: bash
+      run: |
+        sudo apt update -y
+        sudo apt install curl wget qemu-kvm cpulimit -y
+
+    - name: Download and configure ngrok
+      shell: bash
+      run: |
+        wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
+        tar -xf ngrok-v3-stable-linux-amd64.tgz
+        chmod +x ngrok
+        ./ngrok config add-authtoken "${{ inputs.auth_token }}"
+
+    - name: Start ngrok tunnel
+      shell: bash
+      run: |
+        nohup ./ngrok tcp --region ${{ inputs.region }} ${{ inputs.port }} &>/dev/null &
