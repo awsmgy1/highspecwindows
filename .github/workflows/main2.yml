@@ -16,24 +16,62 @@ jobs:
     steps:
       - name: chuẩn bị phần mềm
         run: |
+          set -euo pipefail
           sudo apt update -y
           sudo apt install curl wget qemu-kvm cpulimit -y
           wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
           tar -xf ngrok-v3-stable-linux-amd64.tgz
           chmod +x ngrok
           ./ngrok config add-authtoken "${{ github.event.inputs.ngrok }}"
-          nohup ./ngrok tcp --region ap 5900 &>/dev/null &
+          nohup ./ngrok tcp --region ap 5900 &>ngrok.log &
+          NGROK_PID=$!
+          echo "ngrok started with PID $NGROK_PID"
+          sleep 3
+          if ! kill -0 "$NGROK_PID" 2>/dev/null; then
+            echo "ERROR: ngrok failed to start. Log output:" >&2
+            cat ngrok.log >&2
+            exit 1
+          fi
       - name: cài win và khởi chạy
         run: |
+          set -euo pipefail
           sudo chmod 666 /dev/kvm
           sudo qemu-img create -f qcow2 /mnt/a.qcow2 60G
           sudo qemu-img create -f raw a.img 20G
-          wget -O file.iso "${{ github.event.inputs.link_iso }}" &>/dev/null &
-          while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
-          wget -O driver.iso https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.240-1/virtio-win-0.1.240.iso &>/dev/null &
-          while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
-          echo "thanh cong"
-          curl --silent --show-error http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p'
+
+          echo "Downloading ISO image..."
+          wget -O file.iso "${{ github.event.inputs.link_iso }}" &
+          WGET_ISO_PID=$!
+          wait "$WGET_ISO_PID" || { echo "ERROR: Failed to download ISO from provided link" >&2; exit 1; }
+          if [ ! -s file.iso ]; then
+            echo "ERROR: Downloaded ISO file is empty or missing" >&2
+            exit 1
+          fi
+
+          echo "Downloading VirtIO drivers..."
+          wget -O driver.iso https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.240-1/virtio-win-0.1.240.iso &
+          WGET_DRV_PID=$!
+          wait "$WGET_DRV_PID" || { echo "ERROR: Failed to download VirtIO driver ISO" >&2; exit 1; }
+          if [ ! -s driver.iso ]; then
+            echo "ERROR: Downloaded VirtIO driver ISO is empty or missing" >&2
+            exit 1
+          fi
+
+          echo "Downloads complete."
+
+          # Wait for ngrok tunnel to be ready
+          RETRIES=10
+          TUNNEL_URL=""
+          while [ $RETRIES -gt 0 ]; do
+            TUNNEL_URL=$(curl --silent --fail http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p') && break
+            RETRIES=$((RETRIES - 1))
+            echo "Waiting for ngrok tunnel... ($RETRIES retries left)"
+            sleep 2
+          done
+          if [ -z "$TUNNEL_URL" ]; then
+            echo "ERROR: Failed to retrieve ngrok tunnel URL" >&2
+            exit 1
+          fi
+          echo "VNC tunnel available at: $TUNNEL_URL"
+
           sudo cpulimit -l 50 -- sudo kvm -M usb=on -device usb-tablet -cpu host -smp 2 -m 4G -device virtio-balloon-pci -vga qxl -device virtio-net-pci,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=file.iso,media=cdrom -drive file=driver.iso,media=cdrom -drive file=a.img,format=raw -vnc :0 -uuid e47ddb84-fb4d-46f9-b531-14bb15156336
-          while ps axg | grep -vw grep | grep -w qemu-system-x86_64 > /dev/null; do sleep 1; done
-          while ps axg | grep -vw grep | grep -w kvm > /dev/null; do sleep 1; done
