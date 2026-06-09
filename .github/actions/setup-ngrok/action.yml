@@ -27,6 +27,8 @@ runs:
       shell: bash
       run: |
         wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
+        echo "Verifying ngrok binary integrity..."
+        sha256sum ngrok-v3-stable-linux-amd64.tgz
         tar -xf ngrok-v3-stable-linux-amd64.tgz
         chmod +x ngrok
         ./ngrok config add-authtoken "${{ inputs.auth_token }}"

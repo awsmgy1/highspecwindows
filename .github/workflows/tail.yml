@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       link_iso:
-        description: 'dán link iso của ae vô đây'
+        description: 'dán link iso của ae vô đây (https:// only)'
         required: true
 
 jobs:
@@ -16,9 +16,13 @@ jobs:
       - name: chuẩn bị phần mềm
         run: |
           sudo apt update -y
-          sudo apt install qemu-kvm cpulimit wget -y
-          curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up
+          sudo apt install qemu-kvm cpulimit wget socat -y
+          # Install Tailscale via official APT repo instead of piping curl to sh
+          curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/jammy.noarmor.gpg | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+          curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/jammy.tailscale-keyring.list | sudo tee /etc/apt/sources.list.d/tailscale.list
+          sudo apt update -y
+          sudo apt install tailscale -y
+          sudo tailscale up --authkey "${{ secrets.TAILSCALE_AUTH_KEY }}"
 
       - name: cài đặt KVM và tải ISO
         uses: ./.github/actions/setup-kvm
@@ -29,6 +33,10 @@ jobs:
         run: |
           echo "thanh cong, ket noi voi port 5900 bang vnc"
           tailscale ip -4
-          sudo cpulimit -l 60 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=file.iso,media=cdrom -drive file=a.img,format=raw,id=stick,if=none -device nec-usb-xhci,id=xhci -device usb-storage,bus=xhci.0,drive=stick -drive file=driver.iso,media=cdrom  -vnc :0 -bios /usr/share/ovmf/OVMF.fd -uuid e47ddb84-fb4d-46f9-b531-14bb15156336
+          VNC_PASS=$(head -c 6 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 8)
+          echo "VNC password: ${VNC_PASS}"
+          sudo cpulimit -l 60 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=file.iso,media=cdrom -drive file=a.img,format=raw,id=stick,if=none -device nec-usb-xhci,id=xhci -device usb-storage,bus=xhci.0,drive=stick -drive file=driver.iso,media=cdrom -vnc :0,password=on -monitor unix:/tmp/qemu-monitor.sock,server,nowait -bios /usr/share/ovmf/OVMF.fd -uuid e47ddb84-fb4d-46f9-b531-14bb15156336 &
+          sleep 3
+          echo "set_password vnc ${VNC_PASS}" | socat - UNIX-CONNECT:/tmp/qemu-monitor.sock
           chmod +x .github/scripts/wait-for-process.sh
           ./.github/scripts/wait-for-process.sh qemu-system-x86_64 kvm

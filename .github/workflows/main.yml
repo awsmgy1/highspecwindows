@@ -3,11 +3,8 @@ name: Windows / Linux KVM support high spec (8gb ram / 60gb ssd / 3core / VT-x s
 on: 
   workflow_dispatch:
     inputs:
-      ngrok:
-        description: 'ngrok auth token'
-        required: true
       link_iso:
-        description: 'dán link iso của ae vô đây'
+        description: 'dán link iso của ae vô đây (https:// only)'
         required: true
 
 jobs:
@@ -19,7 +16,7 @@ jobs:
       - name: chuẩn bị phần mềm
         uses: ./.github/actions/setup-ngrok
         with:
-          auth_token: ${{ github.event.inputs.ngrok }}
+          auth_token: ${{ secrets.NGROK_AUTH_TOKEN }}
 
       - name: cài đặt KVM và tải ISO
         uses: ./.github/actions/setup-kvm
@@ -28,6 +25,10 @@ jobs:
 
       - name: khởi chạy VM
         run: |
-          sudo cpulimit -l 50 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=file.iso,media=cdrom -drive file=driver.iso,media=cdrom  -vnc :0 -bios /usr/share/ovmf/OVMF.fd -uuid e47ddb84-fb4d-46f9-b531-14bb15156336
+          VNC_PASS=$(head -c 6 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 8)
+          echo "VNC password: ${VNC_PASS}"
+          sudo cpulimit -l 50 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=file.iso,media=cdrom -drive file=driver.iso,media=cdrom -vnc :0,password=on -monitor unix:/tmp/qemu-monitor.sock,server,nowait -bios /usr/share/ovmf/OVMF.fd -uuid e47ddb84-fb4d-46f9-b531-14bb15156336 &
+          sleep 3
+          echo "set_password vnc ${VNC_PASS}" | socat - UNIX-CONNECT:/tmp/qemu-monitor.sock
           chmod +x .github/scripts/wait-for-process.sh
           ./.github/scripts/wait-for-process.sh qemu-system-x86_64 kvm

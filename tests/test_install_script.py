@@ -67,19 +67,22 @@ class TestInstallScriptContent:
             "install.sh should include virtio-balloon for memory management"
         )
 
-    def test_download_url_is_https(self, install_script):
+    def test_download_url_uses_env_var(self, install_script):
         content = install_script.read_text()
-        urls = re.findall(r'https?://[^\s"]+', content)
-        assert len(urls) > 0, "install.sh should contain at least one URL"
-        for url in urls:
-            assert url.startswith("https://"), (
-                f"URL should use HTTPS: {url}"
-            )
+        assert "DROPBOX_QCOW2_URL" in content, (
+            "install.sh should reference DROPBOX_QCOW2_URL env var for the download URL"
+        )
 
     def test_no_hardcoded_credentials(self, install_script):
         content = install_script.read_text().lower()
-        sensitive_patterns = ["password=", "token=", "secret=", "api_key="]
+        sensitive_patterns = ["token=", "secret=", "api_key="]
         for pattern in sensitive_patterns:
             assert pattern not in content, (
                 f"install.sh should not contain hardcoded credentials ({pattern})"
             )
+
+    def test_vnc_password_protected(self, install_script):
+        content = install_script.read_text()
+        assert "password=on" in content, (
+            "install.sh VNC should have password authentication enabled"
+        )

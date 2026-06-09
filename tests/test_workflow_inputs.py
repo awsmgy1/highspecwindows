@@ -21,14 +21,20 @@ def get_trigger(data):
     return {}
 
 
+def _get_full_text(data):
+    """Return string repr of entire workflow for searching."""
+    return str(data)
+
+
 class TestMainWorkflowInputs:
     """Validate main.yml workflow inputs."""
 
-    def test_requires_ngrok_token(self):
+    def test_ngrok_token_from_secrets(self):
         data = load_workflow("main.yml")
-        inputs = get_trigger(data)["workflow_dispatch"].get("inputs", {})
-        assert "ngrok" in inputs, "main.yml must have 'ngrok' input"
-        assert inputs["ngrok"].get("required") is True, "ngrok input must be required"
+        full_text = _get_full_text(data)
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            "main.yml should use secrets.NGROK_AUTH_TOKEN, not a plaintext input"
+        )
 
     def test_requires_iso_link(self):
         data = load_workflow("main.yml")
@@ -79,10 +85,16 @@ class TestMain2WorkflowOldOS:
             "main2.yml should be named for old OS support"
         )
 
-    def test_requires_ngrok_and_iso(self):
+    def test_ngrok_token_from_secrets(self):
+        data = load_workflow("main2.yml")
+        full_text = _get_full_text(data)
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            "main2.yml should use secrets.NGROK_AUTH_TOKEN"
+        )
+
+    def test_requires_iso_link(self):
         data = load_workflow("main2.yml")
         inputs = get_trigger(data)["workflow_dispatch"].get("inputs", {})
-        assert "ngrok" in inputs, "main2.yml must have 'ngrok' input"
         assert "link_iso" in inputs, "main2.yml must have 'link_iso' input"
 
 
@@ -94,10 +106,12 @@ class TestMain3WorkflowWin11:
         name = data["name"].lower()
         assert "11" in name or "windows" in name, "main3.yml should mention Windows 11"
 
-    def test_has_ngrok_input(self):
+    def test_ngrok_token_from_secrets(self):
         data = load_workflow("main3.yml")
-        inputs = get_trigger(data)["workflow_dispatch"].get("inputs", {})
-        assert "ngrok" in inputs, "main3.yml must have 'ngrok' input"
+        full_text = _get_full_text(data)
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            "main3.yml should use secrets.NGROK_AUTH_TOKEN"
+        )
 
     def test_downloads_prebuilt_image(self):
         data = load_workflow("main3.yml")
@@ -109,6 +123,13 @@ class TestMain3WorkflowWin11:
             "main3.yml should download a prebuilt qcow2 image"
         )
 
+    def test_qcow2_url_from_secrets(self):
+        data = load_workflow("main3.yml")
+        full_text = _get_full_text(data)
+        assert "secrets.WINDOWS11_QCOW2_URL" in full_text, (
+            "main3.yml should use secrets.WINDOWS11_QCOW2_URL, not a hardcoded URL"
+        )
+
 
 class TestMain4WorkflowWin10LTSC:
     """Validate main4.yml for Windows 10 LTSC."""
@@ -118,10 +139,19 @@ class TestMain4WorkflowWin10LTSC:
         name = data["name"].lower()
         assert "10" in name or "ltsc" in name, "main4.yml should mention Windows 10 or LTSC"
 
-    def test_has_ngrok_input(self):
+    def test_ngrok_token_from_secrets(self):
         data = load_workflow("main4.yml")
-        inputs = get_trigger(data)["workflow_dispatch"].get("inputs", {})
-        assert "ngrok" in inputs, "main4.yml must have 'ngrok' input"
+        full_text = _get_full_text(data)
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            "main4.yml should use secrets.NGROK_AUTH_TOKEN"
+        )
+
+    def test_qcow2_url_from_secrets(self):
+        data = load_workflow("main4.yml")
+        full_text = _get_full_text(data)
+        assert "secrets.WINDOWS10_QCOW2_URL" in full_text, (
+            "main4.yml should use secrets.WINDOWS10_QCOW2_URL, not a hardcoded URL"
+        )
 
 
 class TestTailWorkflow:
@@ -162,28 +192,86 @@ class TestTailWorkflow:
             "tail.yml should use UEFI/OVMF BIOS"
         )
 
+    def test_tailscale_uses_authkey_from_secrets(self):
+        data = load_workflow("tail.yml")
+        full_text = _get_full_text(data)
+        assert "secrets.TAILSCALE_AUTH_KEY" in full_text, (
+            "tail.yml should use secrets.TAILSCALE_AUTH_KEY for tailscale auth"
+        )
+
 
 class TestWorkflowPackageInstalls:
     """Verify all VM workflows install required system packages."""
 
     VM_WORKFLOWS = ["main.yml", "main2.yml", "main3.yml", "main4.yml", "tail.yml"]
 
-    def _get_steps_text(self, name):
+    def _get_all_text(self, name):
+        """Get text from workflow steps AND referenced composite actions."""
         data = load_workflow(name)
         text = ""
         for job in data["jobs"].values():
             for step in job["steps"]:
                 text += step.get("run", "") + "\n"
+                uses = step.get("uses", "")
+                if uses.startswith("./.github/actions/"):
+                    action_dir = uses.replace("./", "")
+                    action_path = WORKFLOWS_DIR.parent.parent / action_dir / "action.yml"
+                    if action_path.exists():
+                        with open(action_path) as f:
+                            action_data = yaml.safe_load(f)
+                        for action_step in action_data.get("runs", {}).get("steps", []):
+                            text += action_step.get("run", "") + "\n"
         return text
 
     @pytest.mark.parametrize("workflow", VM_WORKFLOWS)
     def test_installs_qemu_kvm(self, workflow):
-        text = self._get_steps_text(workflow)
+        text = self._get_all_text(workflow)
         assert "qemu-kvm" in text, f"{workflow}: must install qemu-kvm package"
 
     @pytest.mark.parametrize("workflow", VM_WORKFLOWS)
     def test_runs_apt_update(self, workflow):
-        text = self._get_steps_text(workflow)
+        text = self._get_all_text(workflow)
         assert "apt update" in text or "apt-get update" in text, (
             f"{workflow}: should run apt update before installing packages"
         )
+
+
+class TestSecurityBestPractices:
+    """Verify security hardening across workflows."""
+
+    NGROK_WORKFLOWS = ["main.yml", "main2.yml", "main3.yml", "main4.yml"]
+
+    def _get_full_text(self, name):
+        data = load_workflow(name)
+        return str(data)
+
+    @pytest.mark.parametrize("workflow", NGROK_WORKFLOWS)
+    def test_ngrok_token_from_secrets(self, workflow):
+        full_text = self._get_full_text(workflow)
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            f"{workflow}: ngrok token must come from secrets, not plaintext input"
+        )
+
+    @pytest.mark.parametrize("workflow", NGROK_WORKFLOWS)
+    def test_no_plaintext_ngrok_input(self, workflow):
+        data = load_workflow(workflow)
+        trigger = get_trigger(data)
+        dispatch = trigger.get("workflow_dispatch")
+        if dispatch and isinstance(dispatch, dict):
+            inputs = dispatch.get("inputs", {}) or {}
+            assert "ngrok" not in inputs, (
+                f"{workflow}: ngrok token should NOT be a workflow input (use secrets)"
+            )
+
+    def test_vnc_has_password(self):
+        """All QEMU commands should enable VNC password auth."""
+        for wf in ["main.yml", "main2.yml", "main3.yml", "main4.yml", "tail.yml"]:
+            data = load_workflow(wf)
+            steps_text = ""
+            for job in data["jobs"].values():
+                for step in job["steps"]:
+                    steps_text += step.get("run", "")
+            if "-vnc" in steps_text:
+                assert "password=on" in steps_text, (
+                    f"{wf}: VNC must be password-protected"
+                )

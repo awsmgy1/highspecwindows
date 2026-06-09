@@ -2,8 +2,6 @@ name: Windows 10 LTSC 2016 (8gb ram / 60gb ssd / 3core / VT-x support)
 
 on: 
   workflow_dispatch:
-      inputs:
-            ngrok:
 
 jobs:
   build:
@@ -14,12 +12,16 @@ jobs:
       - name: chuẩn bị phần mềm
         uses: ./.github/actions/setup-ngrok
         with:
-          auth_token: ${{ github.event.inputs.ngrok }}
+          auth_token: ${{ secrets.NGROK_AUTH_TOKEN }}
 
       - name: Tải file Windows 10 LTSC
         run: |
+          if [ -z "${{ secrets.WINDOWS10_QCOW2_URL }}" ]; then
+            echo "ERROR: Set WINDOWS10_QCOW2_URL in repo secrets (do NOT use untrusted URL shorteners)" >&2
+            exit 1
+          fi
           echo "Dang tai file windows 1-5 phut"
-          sudo wget -O a.qcow2 "https://qiwi.lol/6ZKo6388-a.qcow2" > /dev/null 2>&1
+          sudo wget -O a.qcow2 "${{ secrets.WINDOWS10_QCOW2_URL }}" > /dev/null 2>&1
           echo "Da xong, dang copy file"
           sudo cp a.qcow2 /mnt
           echo "Xong"
@@ -33,6 +35,10 @@ jobs:
         run: |
           echo "Day la ip vnc"
           curl --silent --show-error http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p' || true
-          sudo cpulimit -l 50 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=driver.iso,media=cdrom  -vnc :0 -uuid e47ddb84-fb4d-46f9-b531-14bb15156336
+          VNC_PASS=$(head -c 6 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 8)
+          echo "VNC password: ${VNC_PASS}"
+          sudo cpulimit -l 50 -- sudo kvm -M q35,usb=on -device usb-tablet -cpu host -smp 2 -m 8G -device virtio-balloon-pci -vga qxl -net nic,netdev=n0 -netdev user,id=n0 -boot c -device virtio-serial-pci -device virtio-rng-pci -enable-kvm -drive file=/mnt/a.qcow2 -drive file=driver.iso,media=cdrom -vnc :0,password=on -monitor unix:/tmp/qemu-monitor.sock,server,nowait -uuid e47ddb84-fb4d-46f9-b531-14bb15156336 &
+          sleep 3
+          echo "set_password vnc ${VNC_PASS}" | socat - UNIX-CONNECT:/tmp/qemu-monitor.sock
           chmod +x .github/scripts/wait-for-process.sh
           ./.github/scripts/wait-for-process.sh qemu-system-x86_64 kvm

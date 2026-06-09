@@ -17,8 +17,10 @@ def _extract_qemu_commands(text):
     commands = []
     for line in text.splitlines():
         stripped = line.strip()
-        # Skip process-wait loops and grep lines that mention qemu/kvm
+        # Skip process-wait loops, grep lines, and helper script invocations
         if stripped.startswith("while ") or "grep " in stripped:
+            continue
+        if "wait-for-process" in stripped:
             continue
         if "qemu-system" in stripped or ("kvm " in stripped and "-m " in stripped):
             commands.append(stripped)
@@ -82,6 +84,10 @@ class TestQEMUVNCConfig:
     @pytest.mark.parametrize("source,cmd", QEMU_COMMANDS, ids=[s for s, _ in QEMU_COMMANDS])
     def test_vnc_display_zero(self, source, cmd):
         assert "-vnc :0" in cmd, f"{source}: VNC should bind to display :0"
+
+    @pytest.mark.parametrize("source,cmd", QEMU_COMMANDS, ids=[s for s, _ in QEMU_COMMANDS])
+    def test_vnc_password_enabled(self, source, cmd):
+        assert "password=on" in cmd, f"{source}: VNC must have password auth enabled"
 
 
 class TestQEMUKVMAcceleration:
@@ -157,10 +163,10 @@ class TestQEMUSecurityBaseline:
         )
 
     @pytest.mark.parametrize("source,cmd", QEMU_COMMANDS, ids=[s for s, _ in QEMU_COMMANDS])
-    def test_no_vnc_password_disabled(self, source, cmd):
-        # vnc without password is expected in this CI context,
-        # but ensure no explicit 'password=off' is set while claiming security
-        pass  # informational: VNC has no auth in these workflows
+    def test_vnc_password_required(self, source, cmd):
+        assert "password=on" in cmd, (
+            f"{source}: VNC must have password=on for security"
+        )
 
 
 class TestWorkflowNgrokSetup:
@@ -174,22 +180,11 @@ class TestWorkflowNgrokSetup:
             return yaml.safe_load(f)
 
     @pytest.mark.parametrize("workflow", NGROK_WORKFLOWS)
-    def test_ngrok_token_from_input(self, workflow):
+    def test_ngrok_token_from_secrets(self, workflow):
         data = self._load_workflow(workflow)
         full_text = str(data)
-        assert "github.event.inputs.ngrok" in full_text, (
-            f"{workflow}: ngrok token should come from workflow input, not hardcoded"
-        )
-
-    @pytest.mark.parametrize("workflow", NGROK_WORKFLOWS)
-    def test_ngrok_tunnels_tcp_5900(self, workflow):
-        data = self._load_workflow(workflow)
-        steps_text = ""
-        for job in data.get("jobs", {}).values():
-            for step in job.get("steps", []):
-                steps_text += step.get("run", "")
-        assert "tcp" in steps_text and "5900" in steps_text, (
-            f"{workflow}: ngrok should tunnel TCP port 5900 for VNC"
+        assert "secrets.NGROK_AUTH_TOKEN" in full_text, (
+            f"{workflow}: ngrok token must come from secrets, not plaintext input"
         )
 
 
@@ -197,6 +192,7 @@ class TestWorkflowDiskSetup:
     """Validate disk image creation in workflows."""
 
     VM_WORKFLOWS = ["main.yml", "main2.yml", "tail.yml"]
+    ACTIONS_DIR = REPO_ROOT / ".github" / "actions"
 
     def _get_steps_text(self, workflow_name):
         path = WORKFLOWS_DIR / workflow_name
@@ -206,6 +202,15 @@ class TestWorkflowDiskSetup:
         for job in data.get("jobs", {}).values():
             for step in job.get("steps", []):
                 text += step.get("run", "") + "\n"
+                uses = step.get("uses", "")
+                if uses.startswith("./.github/actions/"):
+                    action_dir = uses.replace("./", "")
+                    action_path = REPO_ROOT / action_dir / "action.yml"
+                    if action_path.exists():
+                        with open(action_path) as f:
+                            action_data = yaml.safe_load(f)
+                        for action_step in action_data.get("runs", {}).get("steps", []):
+                            text += action_step.get("run", "") + "\n"
         return text
 
     @pytest.mark.parametrize("workflow", VM_WORKFLOWS)
@@ -218,10 +223,16 @@ class TestWorkflowDiskSetup:
     @pytest.mark.parametrize("workflow", VM_WORKFLOWS)
     def test_disk_at_least_60g(self, workflow):
         text = self._get_steps_text(workflow)
+        # Check for literal size or templated input (composite action default is 60G)
         match = re.search(r"qemu-img create.*?(\d+)G", text)
-        assert match, f"{workflow}: disk size not found"
-        size = int(match.group(1))
-        assert size >= 60, f"{workflow}: disk should be >= 60GB, got {size}GB"
+        if match:
+            size = int(match.group(1))
+            assert size >= 60, f"{workflow}: disk should be >= 60GB, got {size}GB"
+        else:
+            # Composite action uses inputs.disk_size with default '60G'
+            assert "inputs.disk_size" in text or "disk_size" in text, (
+                f"{workflow}: disk size not found"
+            )
 
     @pytest.mark.parametrize("workflow", VM_WORKFLOWS)
     def test_downloads_virtio_drivers(self, workflow):

@@ -30,9 +30,15 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    - name: Install socat for QEMU monitor
+      shell: bash
+      run: sudo apt install -y socat
+
     - name: Configure KVM permissions
       shell: bash
-      run: sudo chmod 666 /dev/kvm
+      run: |
+        sudo chmod 660 /dev/kvm
+        sudo usermod -aG kvm "$(whoami)" || true
 
     - name: Create disk images
       shell: bash
@@ -43,10 +49,14 @@ runs:
           sudo qemu-img create -f raw a.img ${{ inputs.raw_disk_size }}
         fi
 
-    - name: Download OS ISO
+    - name: Validate and download OS ISO
       shell: bash
       if: inputs.iso_url != ''
       run: |
+        if [[ ! "${{ inputs.iso_url }}" =~ ^https:// ]]; then
+          echo "ERROR: iso_url must be an https:// URL" >&2
+          exit 1
+        fi
         wget -O file.iso "${{ inputs.iso_url }}" &>/dev/null &
         while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
 
