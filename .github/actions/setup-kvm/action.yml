@@ -1,0 +1,58 @@
+name: 'Setup KVM Environment'
+description: 'Configures KVM permissions, creates disk images, and downloads VirtIO drivers'
+
+inputs:
+  create_disk:
+    description: 'Whether to create a new qcow2 disk image'
+    required: false
+    default: 'true'
+  disk_size:
+    description: 'Size of the qcow2 disk image'
+    required: false
+    default: '60G'
+  create_raw_disk:
+    description: 'Whether to create an additional raw disk image'
+    required: false
+    default: 'true'
+  raw_disk_size:
+    description: 'Size of the raw disk image'
+    required: false
+    default: '20G'
+  iso_url:
+    description: 'URL of the OS ISO to download (leave empty to skip)'
+    required: false
+    default: ''
+  virtio_driver_version:
+    description: 'VirtIO driver version to download'
+    required: false
+    default: '0.1.240'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Configure KVM permissions
+      shell: bash
+      run: sudo chmod 666 /dev/kvm
+
+    - name: Create disk images
+      shell: bash
+      if: inputs.create_disk == 'true'
+      run: |
+        sudo qemu-img create -f qcow2 /mnt/a.qcow2 ${{ inputs.disk_size }}
+        if [ "${{ inputs.create_raw_disk }}" = "true" ]; then
+          sudo qemu-img create -f raw a.img ${{ inputs.raw_disk_size }}
+        fi
+
+    - name: Download OS ISO
+      shell: bash
+      if: inputs.iso_url != ''
+      run: |
+        wget -O file.iso "${{ inputs.iso_url }}" &>/dev/null &
+        while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
+
+    - name: Download VirtIO drivers
+      shell: bash
+      run: |
+        VIRTIO_VERSION="${{ inputs.virtio_driver_version }}"
+        wget -O driver.iso "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-${VIRTIO_VERSION}-1/virtio-win-${VIRTIO_VERSION}.iso" &>/dev/null &
+        while ps axg | grep -vw grep | grep -w wget > /dev/null; do sleep 1; done
