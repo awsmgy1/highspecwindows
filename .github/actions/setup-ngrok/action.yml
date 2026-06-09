@@ -50,7 +50,7 @@ runs:
         RETRIES=10
         TUNNEL_URL=""
         while [ $RETRIES -gt 0 ]; do
-          TUNNEL_URL=$(curl --silent --fail http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p') && break
+          TUNNEL_URL=$(curl --silent --fail http://127.0.0.1:4040/api/tunnels | sed -nE 's/.*public_url":"tcp:..([^"]*).*/\1/p') && [ -n "$TUNNEL_URL" ] && break
           RETRIES=$((RETRIES - 1))
           echo "Waiting for ngrok tunnel... ($RETRIES retries left)"
           sleep 2
