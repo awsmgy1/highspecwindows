@@ -41,10 +41,15 @@ class TestInstallScriptContent:
 
     def test_allocates_memory(self, install_script):
         content = install_script.read_text()
-        mem_match = re.search(r"-m\s+(\d+)", content)
+        mem_match = re.search(r"-m\s+(\d+)([GM]?)", content)
         assert mem_match, "install.sh should specify memory with -m flag"
-        mem_mb = int(mem_match.group(1))
-        assert mem_mb >= 1024 or "M" in content, "Memory should be at least 1024MB"
+        mem_value = int(mem_match.group(1))
+        mem_unit = mem_match.group(2)
+        if mem_unit == "G":
+            mem_mb = mem_value * 1024
+        else:
+            mem_mb = mem_value
+        assert mem_mb >= 1024, "Memory should be at least 1024MB"
 
     def test_configures_cpu_smp(self, install_script):
         content = install_script.read_text()
